@@ -5,14 +5,33 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
-EXPECTED_BUILD="S928BXXU5DZDP"
-EXPECTED_MODEL="SM-S928B"
-EXPECTED_TOOLSFV_SHA="f474462dfcb6b7b0e48213e87ce20805701615a4092970b2efd59dc6f878d03b"
-EXPECTED_PERSISTENT_SHA="066f72695e6b8c0e7771774e2665540b7c2f35d9674361d34eaee03792144fb6"
-EXPECTED_ABL_SHA="49ff63c8b82e1513ea6c41cd5229fa088eee272e238419a8f3067b1abcb9d7eb"
-EXPECTED_BYH2_ABL_SHA="b9084659255cd7a3fc5f2fe423fd49984e43ae9c5d87254998f53fc9bbe04428"
-EXPECTED_BYH2_TOOLSFV_SHA="8ca8ccd582d38fac4120811cd1d04fd61ba515729b0aacc1eaf0a1cee1a34744"
-MIN_BATTERY=50
+PROFILE="${PROFILE:-byh2}"
+EXPECTED_MODEL="${EXPECTED_MODEL:-SM-S928B}"
+EXPECTED_BUILD="${EXPECTED_BUILD:-}"
+MIN_BATTERY="${MIN_BATTERY:-50}"
+
+case "$PROFILE" in
+  byh2)
+    SOURCE_ABL="$HERE/byh2/abl.elf"
+    EXPECTED_SOURCE_ABL_SHA="b9084659255cd7a3fc5f2fe423fd49984e43ae9c5d87254998f53fc9bbe04428"
+    TARGET_TOOLSFV="$HERE/toolsfv-byh2.bin"
+    EXPECTED_TARGET_TOOLSFV_SHA="8ca8ccd582d38fac4120811cd1d04fd61ba515729b0aacc1eaf0a1cee1a34744"
+    ;;
+  byda)
+    SOURCE_ABL="$HERE/../partitions/abl-oneui7.elf"
+    EXPECTED_SOURCE_ABL_SHA="1d466d64d9952629b4570770294b1f52bb53cd8faacdba76cd4e91a168bade2f"
+    TARGET_TOOLSFV="$HERE/toolsfv-byda.bin"
+    EXPECTED_TARGET_TOOLSFV_SHA="85aed2f2d4b8ccf977e23f0666c87516e384862e824ff3ad946ba2ea61cea49f"
+    ;;
+  *)
+    printf 'ERROR: unsupported PROFILE=%s (use byh2 or byda)\n' "$PROFILE"
+    exit 1
+    ;;
+esac
+
+BACKUP_TOOLSFV="$HERE/backup/toolsfv.orig.bin"
+BACKUP_PERSISTENT="$HERE/backup/persistent.orig.bin"
+BACKUP_ABL="$HERE/backup/abl.orig.img"
 
 fails=0
 ok() { printf 'PASS %s\n' "$*"; }
@@ -46,23 +65,41 @@ check_local_sha() {
   check_eq "local sha256 $(basename "$path")" "$got" "$want"
 }
 
+check_backup_size() {
+  local path="$1" want_size="$2" got_size
+  if [[ ! -f "$path" ]]; then
+    fail "missing backup file $path"
+    return 1
+  fi
+  got_size="$(stat -c %s "$path")"
+  check_eq "size $(basename "$path")" "$got_size" "$want_size"
+}
+
 getprop() {
   adb shell getprop "$1" | tr -d '\r\n'
 }
 
 adb wait-for-device
 
-echo "== local files =="
-check_local_sha "$HERE/byh2/abl.elf" "$EXPECTED_BYH2_ABL_SHA"
-check_local_sha "$HERE/toolsfv-byh2.bin" "$EXPECTED_BYH2_TOOLSFV_SHA"
-check_local_sha "$HERE/backup/toolsfv.orig.bin" "$EXPECTED_TOOLSFV_SHA"
-check_local_sha "$HERE/backup/persistent.orig.bin" "$EXPECTED_PERSISTENT_SHA"
-check_local_sha "$HERE/backup/abl.orig.img" "$EXPECTED_ABL_SHA"
-check_eq "size toolsfv-byh2.bin" "$(stat -c %s "$HERE/toolsfv-byh2.bin" 2>/dev/null || echo missing)" "741376"
+echo "== local files ($PROFILE) =="
+check_local_sha "$SOURCE_ABL" "$EXPECTED_SOURCE_ABL_SHA"
+check_local_sha "$TARGET_TOOLSFV" "$EXPECTED_TARGET_TOOLSFV_SHA"
+check_eq "size $(basename "$TARGET_TOOLSFV")" "$(stat -c %s "$TARGET_TOOLSFV" 2>/dev/null || echo missing)" "741376"
+check_backup_size "$BACKUP_TOOLSFV" "2097152" || true
+check_backup_size "$BACKUP_PERSISTENT" "524288" || true
+check_backup_size "$BACKUP_ABL" "4194304" || true
+
+EXPECTED_TOOLSFV_SHA="${EXPECTED_TOOLSFV_SHA:-$(sha256sum "$BACKUP_TOOLSFV" 2>/dev/null | awk '{print $1}')}"
+EXPECTED_ABL_SHA="${EXPECTED_ABL_SHA:-$(sha256sum "$BACKUP_ABL" 2>/dev/null | awk '{print $1}')}"
 
 echo "== device identity and root =="
 check_eq "ro.product.model" "$(getprop ro.product.model)" "$EXPECTED_MODEL"
-check_contains "ro.build.display.id" "$(getprop ro.build.display.id)" "$EXPECTED_BUILD"
+display_id="$(getprop ro.build.display.id)"
+if [[ -n "$EXPECTED_BUILD" ]]; then
+  check_contains "ro.build.display.id" "$display_id" "$EXPECTED_BUILD"
+else
+  printf 'INFO ro.build.display.id = %s\n' "$display_id"
+fi
 if adb shell "su -c id" | tr -d '\r' | grep 'uid=0' >/dev/null; then
   ok "root uid=0 available"
 else
@@ -101,9 +138,9 @@ check_eq "abl size" "$size_abl" "4194304"
 sha_toolsfv="$(adb shell "su -c 'sha256sum /dev/block/by-name/toolsfv'" | tr -d '\r' | awk '{print $1}')"
 sha_persistent="$(adb shell "su -c 'sha256sum /dev/block/by-name/persistent'" | tr -d '\r' | awk '{print $1}')"
 sha_abl="$(adb shell "su -c 'sha256sum /dev/block/by-name/abl'" | tr -d '\r' | awk '{print $1}')"
-check_eq "toolsfv sha256" "$sha_toolsfv" "$EXPECTED_TOOLSFV_SHA"
+check_eq "toolsfv sha256 matches backup" "$sha_toolsfv" "$EXPECTED_TOOLSFV_SHA"
 printf 'INFO persistent sha256 = %s (header records are volatile per boot; the gate is the last byte below)\n' "$sha_persistent"
-check_eq "abl sha256" "$sha_abl" "$EXPECTED_ABL_SHA"
+check_eq "abl sha256 matches backup" "$sha_abl" "$EXPECTED_ABL_SHA"
 
 last_byte="$(adb shell "su -c 'tail -c 1 /dev/block/by-name/persistent | od -An -tx1'" | tr -d ' \r\n')"
 check_eq "persistent byte 0x7FFFF" "$last_byte" "00"

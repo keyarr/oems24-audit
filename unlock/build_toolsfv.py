@@ -155,6 +155,8 @@ def build(
     force: bool,
     expected_sha: str,
     new_guid: uuid.UUID,
+    extra_scans: list[Path] | None = None,
+    require_uefi: bool = False,
 ) -> None:
     abl = elf_path.read_bytes()
     actual = sha256(abl)
@@ -171,10 +173,14 @@ def build(
     assert new_len <= len(fv), (hex(new_len), hex(len(fv)))
     assert new_len <= 0x200000, hex(new_len)
 
-    # Collision checks against every image that a boot-time GUID lookup or
-    # fallback path could see. Missing files are errors, not silent skips.
+    # Collision checks against images that a boot-time GUID lookup or fallback
+    # path could see. Explicitly passed files and the source ELF are required;
+    # optional local dumps/backups are scanned when present.
     new_guid_bytes = new_guid.bytes_le
-    forbidden = [
+    required_scans = [elf_path, *(extra_scans or [])]
+    if require_uefi:
+        required_scans.append(uefi_path)
+    optional_scans = [
         uefi_path,
         HERE / "backup/toolsfv.orig.bin",
         HERE / "backup/persistent.orig.bin",
@@ -182,10 +188,9 @@ def build(
         ROOT / "partitions/abl.img",
         ROOT / "partitions/abl-oneui7.elf",
         HERE / "byh2/abl.elf",
-        elf_path,
     ]
     seen = set()
-    for path in forbidden:
+    for path in required_scans:
         resolved = path.resolve()
         if resolved in seen:
             continue
@@ -194,6 +199,19 @@ def build(
             raise SystemExit(f"required collision-scan file missing: {path}")
         if new_guid_bytes in path.read_bytes():
             raise SystemExit(f"new GUID already present in {path}")
+    skipped_optional = []
+    for path in optional_scans:
+        resolved = path.resolve()
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        if not path.is_file():
+            skipped_optional.append(str(path))
+            continue
+        if new_guid_bytes in path.read_bytes():
+            raise SystemExit(f"new GUID already present in {path}")
+    if skipped_optional:
+        print(f"skipped missing optional scan files: {', '.join(skipped_optional)}")
 
     # 1) FV length (8 bytes, only low bytes differ in practice)
     struct.pack_into("<Q", fv, 0x20, new_len)
@@ -283,17 +301,20 @@ def main() -> None:
     parser.add_argument("--profile", choices=sorted(PROFILES), default="byh2")
     parser.add_argument("--elf", type=Path)
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--uefi", type=Path, default=DEFAULT_UEFI)
+    parser.add_argument("--uefi", type=Path, default=None)
+    parser.add_argument("--scan", action="append", type=Path, default=[])
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
     profile = PROFILES[args.profile]
     build(
         args.elf or profile["elf"],
         args.out or profile["out"],
-        args.uefi,
+        args.uefi or DEFAULT_UEFI,
         args.force,
         profile["sha256"],
         profile["guid"],
+        extra_scans=args.scan,
+        require_uefi=args.uefi is not None,
     )
 
 

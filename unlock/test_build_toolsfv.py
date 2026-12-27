@@ -30,6 +30,10 @@ def sha256(data: bytes) -> str:
 
 def test_profiles() -> None:
     for name, (expected_sha, expected_diffs) in EXPECTED.items():
+        profile = bt.PROFILES[name]
+        if name == "byh2" and not profile["elf"].is_file():
+            print("skip byh2: local unlock/byh2/abl.elf not present")
+            continue
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / f"{name}.bin"
             subprocess.run(
@@ -48,7 +52,6 @@ def test_profiles() -> None:
             data = out.read_bytes()
             assert len(data) == 741376
             assert sha256(data) == expected_sha, name
-            profile = bt.PROFILES[name]
             source = profile["elf"].read_bytes()
             info = bt.parse_outer_fv(source)
             prefix = bytes(info["fv"][: len(data)])
@@ -56,9 +59,15 @@ def test_profiles() -> None:
             assert diffs == expected_diffs, (name, diffs)
 
 
+def _pick_profile() -> dict:
+    if bt.PROFILES["byh2"]["elf"].is_file():
+        return bt.PROFILES["byh2"]
+    return bt.PROFILES["byda"]
+
+
 def test_bad_source_hash() -> None:
     with tempfile.TemporaryDirectory() as tmp:
-        profile = bt.PROFILES["byh2"]
+        profile = _pick_profile()
         try:
             bt.build(
                 profile["elf"],
@@ -76,7 +85,7 @@ def test_bad_source_hash() -> None:
 
 def test_guid_collision() -> None:
     with tempfile.TemporaryDirectory() as tmp:
-        profile = bt.PROFILES["byh2"]
+        profile = _pick_profile()
         try:
             bt.build(
                 profile["elf"],

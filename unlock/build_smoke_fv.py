@@ -127,7 +127,7 @@ def build_guided_section(inner_stream: bytes) -> bytes:
     return bytes(sec)
 
 
-def build_fv() -> bytes:
+def build_fv(extra_scans: list[Path] | None = None) -> bytes:
     inner_fv = build_inner_fv()
     inner_stream = (
         b"\x04\x00\x00\x19"
@@ -141,20 +141,38 @@ def build_fv() -> bytes:
     outer[0:HEADER_LENGTH] = fv_header(FV_LENGTH, 0)
     outer[HEADER_LENGTH : HEADER_LENGTH + len(outer_ffs) + len(guided)] = outer_ffs + guided
     assert BOOTVOL_GUID.bytes_le not in outer
-    assert NEW_FILE_GUID.bytes_le not in (
-        (ROOT / "uefioneui8.5.img").read_bytes()
-        + (HERE / "backup/toolsfv.orig.bin").read_bytes()
-        + (HERE / "byh2/abl.elf").read_bytes()
-    )
+    optional_scans = [
+        ROOT / "uefioneui8.5.img",
+        HERE / "backup/toolsfv.orig.bin",
+        HERE / "byh2/abl.elf",
+        ROOT / "partitions/abl.img",
+        ROOT / "partitions/abl-oneui7.elf",
+    ]
+    seen = set()
+    for path in extra_scans or []:
+        resolved = path.resolve()
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        if not path.is_file():
+            raise SystemExit(f"required collision-scan file missing: {path}")
+        assert NEW_FILE_GUID.bytes_le not in path.read_bytes(), f"GUID collision in {path}"
+    for path in optional_scans:
+        resolved = path.resolve()
+        if resolved in seen or not path.is_file():
+            continue
+        seen.add(resolved)
+        assert NEW_FILE_GUID.bytes_le not in path.read_bytes(), f"GUID collision in {path}"
     return bytes(outer)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    parser.add_argument("--scan", action="append", type=Path, default=[])
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
-    fv = build_fv()
+    fv = build_fv(extra_scans=args.scan)
     if args.out.exists() and not args.force:
         raise SystemExit(f"refusing to overwrite {args.out} without --force")
     args.out.write_bytes(fv)

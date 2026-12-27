@@ -1,5 +1,8 @@
 # Unlock SM-S928B (e3q) with One UI 7 toolsfv
 
+Credit: this method was discovered by `@rabaimor` (see `keyarr/oems24-audit`
+issue #10). All credit for the discovery goes to them.
+
 Status: UNLOCKED on 2026-12-27. Harmless dry run with `QET DOWNLOAD = 1` on
 DZDP, OEM toggle enabled via UI (byte `0x7FFFF` of `persistent` set to `01`),
 `toolsfv-byh2.bin` written (741,376 bytes, hash `8ca8ccd5...`), and unlock
@@ -8,7 +11,7 @@ confirmed on the BYH2 loader warning screen. Measured post-unlock state:
 `vbmeta.device_state=unlocked`, `warranty_bit=0`, with DZDP Android booting
 under the BYH2 loader.
 
-## Device
+## Device (reference run)
 
 - Model: SM-S928B (e3q), CSC ZTO.
 - Build: S928BXXU5DZDP (One UI 8.5, patch 2026-04-05), bit 5.
@@ -38,12 +41,13 @@ The Samsung signature on the tar was not verified locally.
 
 Available alternative: `unlock/toolsfv-byda.bin`
 (`85aed2f2d4b8ccf977e23f0666c87516e384862e824ff3ad946ba2ea61cea49f`),
-generated from BYDA `S928BXXU4BYDA`. BYH2 is preferred as the build tested
-in the report.
+generated from BYDA `S928BXXU4BYDA` (`partitions/abl-oneui7.elf`, tracked
+in git). BYH2 is preferred as the build tested in the report.
 
-Local backups of the original partitions in `unlock/backup/`:
+Local backups of the original partitions go in `unlock/backup/` (gitignored).
+Example hashes from the reference unit:
 
-| File | SHA-256 |
+| File | Reference SHA-256 |
 |---|---|
 | `toolsfv.orig.bin` | `f474462dfcb6b7b0e48213e87ce20805701615a4092970b2efd59dc6f878d03b` |
 | `persistent.orig.bin` | `066f72695e6b8c0e7771774e2665540b7c2f35d9674361d34eaee03792144fb6` |
@@ -52,6 +56,49 @@ Local backups of the original partitions in `unlock/backup/`:
 The original tail of `toolsfv` after `0xB5000` contains zeros and old logs in
 `0x10A000..0x14E807`; the old signer sits in `0x90000..0x91000`, inside the
 741,376 bytes that get overwritten.
+
+## Preparation on your device
+
+To run these tools on another SM-S928B from a fresh clone:
+
+1. Back up your own device partitions via root ADB (needed both for recovery
+   and for GUID collision checks):
+
+   ```bash
+   mkdir -p unlock/backup unlock/byh2
+   adb shell "su -c 'dd if=/dev/block/by-name/toolsfv bs=4096'" > unlock/backup/toolsfv.orig.bin
+   adb shell "su -c 'dd if=/dev/block/by-name/persistent bs=4096'" > unlock/backup/persistent.orig.bin
+   adb shell "su -c 'dd if=/dev/block/by-name/abl bs=4096'" > unlock/backup/abl.orig.img
+   # Optional: dump your current uefi partition for --uefi collision scanning
+   adb shell "su -c 'dd if=/dev/block/by-name/uefi bs=4096'" > unlock/backup/uefi.orig.img
+   ```
+
+2. Extract `unlock/byh2/abl.elf` from a Samsung `BL_S928BXXS4BYH2_*.tar.md5`
+   package (or use `--profile byda`, which builds from the tracked
+   `partitions/abl-oneui7.elf`):
+
+   ```bash
+   tar -xf BL_S928BXXS4BYH2_*.tar.md5 abl.elf.lz4
+   lz4 -d abl.elf.lz4 unlock/byh2/abl.elf
+   rm -f abl.elf.lz4
+   ```
+
+3. Build `toolsfv-byh2.bin` (pass `--uefi unlock/backup/uefi.orig.img` if you
+   dumped `uefi` above) and run the offline tests:
+
+   ```bash
+   python3 unlock/build_toolsfv.py --profile byh2 --uefi unlock/backup/uefi.orig.img
+   python3 unlock/test_build_toolsfv.py
+   # Optional harmless smoke-test image:
+   python3 unlock/build_smoke_fv.py --scan unlock/backup/uefi.orig.img
+   ```
+
+4. Run the read-only pre-flight check against your own backups (set
+   `PROFILE=byda` if using BYDA, and optionally `EXPECTED_BUILD=...`):
+
+   ```bash
+   unlock/precheck.sh
+   ```
 
 ## Building toolsfv
 
