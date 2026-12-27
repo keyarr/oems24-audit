@@ -2,6 +2,23 @@
 
 Special thanks to adfree on xda forums for helping with the engineering mode and token side.
 
+## Unlocks
+
+### Confirmed: Samsung Galaxy S24 Ultra (SM-S928B / `e3q`)
+
+Discovered by `@rabaimor` (issue #10). Full credit for this method goes to them.
+
+How it was done on `S928BXXU5DZDP` (One UI 8.5, bit 5):
+
+- With root access on the locked device, expose the OEM unlocking toggle in memory via `resetprop` (`ro.boot.other.locked=0` and `resetprop -n ro.oem_unlock_supported 1`) and enable it in Settings so byte `0x7FFFF` of `persistent` is set to `01`.
+- Repack the outer Firmware Volume from the One UI 7 `S928BXXS4BYH2` ABL to fit the 2 MiB `toolsfv` partition (741,376 bytes) with a fresh non-colliding FFS GUID, leaving the compressed inner FV and `LinuxLoader` untouched.
+- Write the repacked image to the start of `/dev/block/by-name/toolsfv` via `dd`, taking advantage of the unverified non-ELF volume path in QcomBds so the One UI 7 `LinuxLoader` runs at boot.
+- Enter Download mode (using Maintenance mode with log creation disabled on DZDP) and confirm the bootloader unlock on the BYH2 loader warning screen.
+
+The builder, precheck script, hashes, risks, and full reproduction steps are in [unlock/README.md](unlock/README.md).
+
+My work in this repository focused on researching what changed on the device between One UI 7 and One UI 8, rather than security or exploit research. If you find a CVE that may apply to your device, open an issue with it here so anyone interested can investigate.
+
 ## What happened to bootloader unlocking
 
 On One UI 7, the owner still had a user facing OEM unlock path. The framework policy could read the persistent OEM state and authorize the unlock flow.
@@ -90,6 +107,7 @@ The live Binder probes are limited to query-only transactions. State-changing tr
 - `manifests/`: origin, size, SHA-256, timestamp, and collection command.
 - `notes/`: findings, historical context, and research maps.
 - `scripts/`: collection and analysis procedures.
+- `unlock/`: toolsfv repacker, smoke test, precheck, and reproduction notes.
 
 The consolidated report is [notes/findings.md](notes/findings.md). Historical public ESS material is kept in [notes/historical-daseul-ess.md](notes/historical-daseul-ess.md). It documents the old DASEUL schema and is not evidence of current firmware behavior.
 
