@@ -3,6 +3,10 @@
 Credit: this method was discovered by `@rabaimor` (see `keyarr/oems24-audit`
 issue #10). All credit for the discovery goes to them.
 
+Their own step-by-step guide, with the files used on their phone:
+[s24u-guide/](s24u-guide/README.md), newest version at
+https://github.com/rabaimor/s24u-unlock
+
 Status: UNLOCKED on 2026-12-27. Harmless dry run with `QET DOWNLOAD = 1` on
 DZDP, OEM toggle enabled via UI (byte `0x7FFFF` of `persistent` set to `01`),
 `toolsfv-byh2.bin` written (741,376 bytes, hash `8ca8ccd5...`), and unlock
